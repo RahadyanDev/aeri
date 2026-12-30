@@ -2063,6 +2063,37 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         accent = themePreset.accent != 0 ? themePreset.accent : store.accentColor();
         // Session + API settings
         Ytm.setSession(store.sessionCookie());
+        String oauthAccess = store.oauthAccessToken();
+        if (oauthAccess != null) {
+            Ytm.setBearerToken(oauthAccess);
+            if (System.currentTimeMillis() > store.oauthExpiresAtMs() - 60000) {
+                final String refresh = store.oauthRefreshToken();
+                if (refresh != null) {
+                    executor.execute(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                Ytm.OAuthTokens tokens = Ytm.oauthRefresh(refresh);
+                                Ytm.setBearerToken(tokens.accessToken);
+                                store.saveOAuth(refresh, tokens.accessToken,
+                                        tokens.expiresAtMs, store.accountName(),
+                                        store.accountPhoto());
+                                main.post(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        loadHome();
+                                        if ("library".equals(currentScreen)) {
+                                            loadLibrary();
+                                        }
+                                    }
+                                });
+                            } catch (Exception ignored) {
+                            }
+                        }
+                    });
+                }
+            }
+        }
         Ytm.setSessionListener(new Ytm.SessionListener() {
             @Override
             public void onSessionCookiesChanged(String cookie) {
@@ -2233,6 +2264,16 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                     12, MUTED, false));
             bar.addView(titles, new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView useCode = text("Use code", 13, Color.WHITE, true);
+            useCode.setPadding(dp(14), dp(10), dp(14), dp(10));
+            useCode.setBackground(pressable(accent, 20));
+            useCode.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { startOAuthSignIn(); }
+            });
+            LinearLayout.LayoutParams codeBtnParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            codeBtnParams.setMargins(0, 0, dp(8), 0);
+            bar.addView(useCode, codeBtnParams);
             TextView paste = text("Paste cookie", 13, accent, true);
             paste.setPadding(dp(14), dp(10), dp(14), dp(10));
             paste.setBackground(pressable(SURFACE, 20));
@@ -2366,7 +2407,189 @@ public class MainActivity extends Activity implements PlayerService.Listener {
     }
 
     private void finishSignIn(final String merged) {
+        loginCompleting = true;
+        closeLogin();
+        toast("Signing in…");
+        executor.execute(new Runnable() {
+            @Override
+            public void run() {
+                Ytm.setSession(merged);
+                try {
+                    Ytm.Account account = Ytm.account();
+                    store.saveSession(merged, account.name, account.photoUrl);
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            toast("Signed in as " + account.name);
+                            loadHome();
+                            if ("library".equals(currentScreen)) loadLibrary();
+                        }
+                    });
+                } catch (final Exception e) {
+                    Ytm.setSession(store.sessionCookie());
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            toast("Sign-in failed: " + e.getMessage());
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    private void checkLoginCookies(String url) {
+        if (loginCompleting) return;
+        if (url == null || !url.contains("music.youtube.com")) return;
+        android.webkit.CookieManager cookies = android.webkit.CookieManager.getInstance();
+        String music = cookies.getCookie("https://music.youtube.com");
+        String youtube = cookies.getCookie("https://www.youtube.com");
+        String merged = mergeCookies(music, youtube);
+        if (merged == null || (!merged.contains("SAPISID=")
+                && !merged.contains("__Secure-1PAPISID="))) {
+            return;
+        }
         finishSignIn(merged);
+    }
+
+    // ------------------------------------------------- OAuth TV device flow
+
+    private volatile boolean oauthPolling = false;
+
+    private void startOAuthSignIn() {
+        toast("Getting a sign-in code…");
+        executor.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    final Ytm.DeviceCode code = Ytm.oauthDeviceCode();
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() { showOAuthCode(code); }
+                    });
+                } catch (final Exception e) {
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            toast("Could not get a code: " + e.getMessage());
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    private void showOAuthCode(final Ytm.DeviceCode code) {
+        LinearLayout container = vertical();
+        container.setPadding(dp(24), dp(12), dp(24), dp(8));
+        container.setGravity(Gravity.CENTER_HORIZONTAL);
+        TextView step = text("1. Open " + code.verificationUrl
+                + " in your browser (phone or computer)\n"
+                + "2. Sign in and enter this code:", 14, MUTED, false);
+        step.setGravity(Gravity.CENTER);
+        container.addView(step);
+        TextView userCode = text(code.userCode, 34, TEXT, true);
+        userCode.setGravity(Gravity.CENTER);
+        userCode.setLetterSpacing(0.08f);
+        userCode.setPadding(dp(20), dp(16), dp(20), dp(16));
+        userCode.setBackground(stroked(SURFACE, SURFACE2, 20));
+        LinearLayout.LayoutParams codeParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        codeParams.setMargins(0, dp(16), 0, dp(8));
+        codeParams.gravity = Gravity.CENTER_HORIZONTAL;
+        container.addView(userCode, codeParams);
+        TextView waiting = text("Waiting for approval…", 13, MUTED, false);
+        waiting.setGravity(Gravity.CENTER);
+        container.addView(waiting);
+
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Sign in with a code")
+                .setView(container)
+                .setPositiveButton("Open browser", null)
+                .setNegativeButton("Cancel", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        oauthPolling = false;
+                    }
+                })
+                .create();
+        dialog.setOnShowListener(new DialogInterface.OnShowListener() {
+            @Override
+            public void onShow(DialogInterface d) {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                        .setOnClickListener(new View.OnClickListener() {
+                            @Override
+                            public void onClick(View v) {
+                                startActivity(new Intent(Intent.ACTION_VIEW,
+                                        Uri.parse(code.verificationUrl)));
+                            }
+                        });
+            }
+        });
+        dialog.show();
+        oauthPolling = true;
+        executor.execute(new Runnable() {
+            @Override
+            public void run() {
+                long deadline = System.currentTimeMillis()
+                        + code.expiresInSec * 1000L;
+                while (oauthPolling && System.currentTimeMillis() < deadline) {
+                    try {
+                        Thread.sleep(code.intervalSec * 1000L);
+                        final Ytm.OAuthTokens tokens = Ytm.oauthPoll(code.deviceCode);
+                        if (tokens == null) continue;
+                        oauthPolling = false;
+                        Ytm.setBearerToken(tokens.accessToken);
+                        try {
+                            final Ytm.Account account = Ytm.account();
+                            store.saveOAuth(tokens.refreshToken, tokens.accessToken,
+                                    tokens.expiresAtMs, account.name, account.photoUrl);
+                            main.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    dialog.dismiss();
+                                    closeLogin();
+                                    toast("Signed in as " + account.name);
+                                    loadHome();
+                                    if ("library".equals(currentScreen)) loadLibrary();
+                                }
+                            });
+                        } catch (final Exception e) {
+                            Ytm.setBearerToken(null);
+                            main.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    dialog.dismiss();
+                                    toast("Approved, but account check failed: "
+                                            + e.getMessage());
+                                }
+                            });
+                        }
+                        return;
+                    } catch (final Exception e) {
+                        oauthPolling = false;
+                        main.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                dialog.dismiss();
+                                toast("Sign-in failed: " + e.getMessage());
+                            }
+                        });
+                        return;
+                    }
+                }
+                if (oauthPolling) {
+                    oauthPolling = false;
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            dialog.dismiss();
+                            toast("Code expired, try again");
+                        }
+                    });
+                }
+            }
+        });
     }
 
     private String mergeCookies(String a, String b) {
@@ -2391,6 +2614,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
     private void signOut() {
         store.clearSession();
         Ytm.setSession(null);
+        Ytm.setBearerToken(null);
         android.webkit.CookieManager.getInstance().removeAllCookies(null);
         toast("Signed out");
         loadHome();

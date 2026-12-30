@@ -58,6 +58,7 @@ public class Ytm {
     private static volatile String language = "en";
     private static volatile String country = "ID";
     private static volatile String sessionCookie = null;
+    private static volatile String bearerToken = null;
     private static volatile boolean restrictedMode = false;
     private static volatile String proxyHost = null;
     private static volatile int proxyPort = 0;
@@ -79,7 +80,134 @@ public class Ytm {
     }
 
     public static boolean isSignedIn() {
-        return sessionCookie != null;
+        return sessionCookie != null || bearerToken != null;
+    }
+
+    /** OAuth access token from the TV device flow; null clears it. */
+    public static void setBearerToken(String token) {
+        bearerToken = (token == null || token.isEmpty()) ? null : token;
+    }
+
+    // ------------------------------------------------------------ OAuth (TV device flow)
+    // Google blocks sign-in from embedded WebViews, and a self-registered
+    // OAuth client cannot get YouTube scopes without app verification.
+    // The YouTube-on-TV client uses the limited-input device flow instead:
+    // show a code, the user approves at google.com/device in a real
+    // browser, we poll for tokens. Credentials are the public TV client's
+    // (same ones yt-dlp used); they may rotate upstream.
+    private static final String OAUTH_CLIENT_ID =
+            "861556708454-d6dlm3lh05idd8npek18k6be8ba3oc68.apps.googleusercontent.com";
+    private static final String OAUTH_CLIENT_SECRET = "SboVhoG9s0rNafixCSGGKXAT";
+    private static final String OAUTH_SCOPE =
+            "http://gdata.youtube.com https://www.googleapis.com/auth/youtube-paid-content";
+
+    public static class DeviceCode {
+        public String deviceCode = "";
+        public String userCode = "";
+        public String verificationUrl = "https://www.google.com/device";
+        public int intervalSec = 5;
+        public int expiresInSec = 1800;
+    }
+
+    public static class OAuthTokens {
+        public String accessToken = "";
+        public String refreshToken = "";
+        public long expiresAtMs = 0;
+    }
+
+    private static JSONObject postForm(String url, Map<String, String> form)
+            throws Exception {
+        StringBuilder body = new StringBuilder();
+        for (Map.Entry<String, String> e : form.entrySet()) {
+            if (body.length() > 0) body.append('&');
+            body.append(java.net.URLEncoder.encode(e.getKey(), "UTF-8"))
+                    .append('=')
+                    .append(java.net.URLEncoder.encode(e.getValue(), "UTF-8"));
+        }
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection(proxy());
+        conn.setRequestMethod("POST");
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(20000);
+        conn.setDoOutput(true);
+        conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+        byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
+        OutputStream out = conn.getOutputStream();
+        out.write(payload);
+        out.close();
+        int code = conn.getResponseCode();
+        InputStream in = code >= 200 && code < 300
+                ? conn.getInputStream() : conn.getErrorStream();
+        StringBuilder sb = new StringBuilder();
+        if (in != null) {
+            BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(in, StandardCharsets.UTF_8));
+            String line;
+            while ((line = reader.readLine()) != null) sb.append(line);
+            reader.close();
+        }
+        if (sb.length() == 0) throw new Exception("HTTP " + code);
+        return new JSONObject(sb.toString());
+    }
+
+    public static DeviceCode oauthDeviceCode() throws Exception {
+        Map<String, String> form = new LinkedHashMap<>();
+        form.put("client_id", OAUTH_CLIENT_ID);
+        form.put("scope", OAUTH_SCOPE);
+        JSONObject resp = postForm("https://oauth2.googleapis.com/device/code", form);
+        if (resp.has("error")) {
+            throw new Exception(resp.optString("error_description",
+                    resp.optString("error")));
+        }
+        DeviceCode code = new DeviceCode();
+        code.deviceCode = resp.optString("device_code");
+        code.userCode = resp.optString("user_code");
+        code.verificationUrl = resp.optString("verification_url",
+                "https://www.google.com/device");
+        code.intervalSec = Math.max(3, resp.optInt("interval", 5));
+        code.expiresInSec = resp.optInt("expires_in", 1800);
+        return code;
+    }
+
+    /** One poll. Returns null while waiting for the user to approve. */
+    public static OAuthTokens oauthPoll(String deviceCode) throws Exception {
+        Map<String, String> form = new LinkedHashMap<>();
+        form.put("client_id", OAUTH_CLIENT_ID);
+        form.put("client_secret", OAUTH_CLIENT_SECRET);
+        form.put("device_code", deviceCode);
+        form.put("grant_type", "urn:ietf:params:oauth:grant-type:device_code");
+        JSONObject resp = postForm("https://oauth2.googleapis.com/token", form);
+        String error = resp.optString("error", "");
+        if ("authorization_pending".equals(error) || "slow_down".equals(error)) {
+            return null;
+        }
+        if (!error.isEmpty()) {
+            throw new Exception(resp.optString("error_description", error));
+        }
+        OAuthTokens tokens = new OAuthTokens();
+        tokens.accessToken = resp.optString("access_token");
+        tokens.refreshToken = resp.optString("refresh_token");
+        tokens.expiresAtMs = System.currentTimeMillis()
+                + resp.optLong("expires_in", 3600) * 1000L;
+        return tokens;
+    }
+
+    public static OAuthTokens oauthRefresh(String refreshToken) throws Exception {
+        Map<String, String> form = new LinkedHashMap<>();
+        form.put("client_id", OAUTH_CLIENT_ID);
+        form.put("client_secret", OAUTH_CLIENT_SECRET);
+        form.put("refresh_token", refreshToken);
+        form.put("grant_type", "refresh_token");
+        JSONObject resp = postForm("https://oauth2.googleapis.com/token", form);
+        if (resp.has("error")) {
+            throw new Exception(resp.optString("error_description",
+                    resp.optString("error")));
+        }
+        OAuthTokens tokens = new OAuthTokens();
+        tokens.accessToken = resp.optString("access_token");
+        tokens.refreshToken = refreshToken;
+        tokens.expiresAtMs = System.currentTimeMillis()
+                + resp.optLong("expires_in", 3600) * 1000L;
+        return tokens;
     }
 
     public static void setRestrictedMode(boolean on) {
@@ -1500,7 +1628,10 @@ public class Ytm {
         headers.put("X-Origin", "https://music.youtube.com");
         headers.put("Referer", "https://music.youtube.com/");
         if (!visitorData.isEmpty()) headers.put("X-Goog-Visitor-Id", visitorData);
-        if (auth && sessionCookie != null) {
+        if (auth && bearerToken != null) {
+            headers.put("Authorization", "Bearer " + bearerToken);
+            headers.put("X-Goog-AuthUser", "0");
+        } else if (auth && sessionCookie != null) {
             headers.put("Cookie", sessionCookie);
             headers.put("Authorization", authorization(sessionCookie, "https://music.youtube.com"));
             headers.put("X-Goog-AuthUser", "0");

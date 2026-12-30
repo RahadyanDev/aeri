@@ -338,7 +338,45 @@ public class Store {
 
     public void clearSession() {
         prefs.edit().remove("sessionCookie").remove("accountName")
-                .remove("accountPhoto").apply();
+                .remove("accountPhoto").remove("oauthRefresh")
+                .remove("oauthAccess").remove("oauthExpiresAt").apply();
+    }
+
+    /** OAuth refresh/access tokens, encrypted like the session cookie. */
+    public void saveOAuth(String refreshToken, String accessToken, long expiresAtMs,
+                          String accountName, String accountPhoto) {
+        try {
+            prefs.edit()
+                    .putString("oauthRefresh", SessionCrypto.encrypt(refreshToken))
+                    .putString("oauthAccess", SessionCrypto.encrypt(accessToken))
+                    .putLong("oauthExpiresAt", expiresAtMs)
+                    .putString("accountName", accountName == null ? "" : accountName)
+                    .putString("accountPhoto", accountPhoto == null ? "" : accountPhoto)
+                    .apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    public String oauthRefreshToken() {
+        return decryptOrNull(prefs.getString("oauthRefresh", ""));
+    }
+
+    public String oauthAccessToken() {
+        return decryptOrNull(prefs.getString("oauthAccess", ""));
+    }
+
+    public long oauthExpiresAtMs() {
+        return prefs.getLong("oauthExpiresAt", 0);
+    }
+
+    private String decryptOrNull(String stored) {
+        if (stored == null || stored.isEmpty()) return null;
+        try {
+            String value = SessionCrypto.decrypt(stored);
+            return value == null || value.isEmpty() ? null : value;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     // ------------------------------------------------------------ backup
