@@ -8,31 +8,57 @@ notification.
 
 ## What works
 
-- **Home / Explore** shelves from YouTube Music, signed out
-- **Search** songs, videos, albums, artists and playlists
-- **Album, playlist and artist pages** with Play all and Shuffle
-- **Playback**: queue, shuffle, repeat (all / one), autoplay song radio,
-  seek, playback speed, sleep timer, background playback with media
+- **Home / Explore** shelves, moods & genres, charts, new releases,
+  listen again (signed in)
+- **Search** songs, videos, albums, artists, playlists, podcasts and
+  episodes, with suggestions and search history; paste a YouTube,
+  YouTube Music or Spotify link to play/open/import it
+- **Album, playlist, artist, mood and podcast pages** with Play all,
+  Shuffle and Download all
+- **Google sign-in** (WebView login, session cookie encrypted in the
+  Android Keystore): your liked music, playlists, albums, followed
+  artists, podcasts, listening history and uploads; like/dislike,
+  follow artists, save collections, create playlists and add songs to
+  them, comment / reply / like comments, plays reported to your history
+- **Playback**: queue (reorder, remove, find, clear), shuffle, smart
+  shuffle (long-press shuffle), repeat (all / one), A-B repeat,
+  autoplay song radio, seek, speed with keep-pitch or vinyl pitch,
+  transpose, sleep timer, gapless, crossfade, volume normalization,
+  SponsorBlock skips, skip-silence, background playback with media
   session + notification controls, audio-focus and headset handling
-- **Synced lyrics** (YouTube Music timed lyrics, LRCLIB fallback),
-  tap a line to seek
-- **Library**: liked songs, listening history, downloads to
-  `Music/Aeri` that play offline
-- **Themes**: accent color picker, blurred album-art backdrop in
-  Now playing
+- **Sound**: equalizer with presets, bass boost, virtualizer
+- **Video toggle**: watch the music video in Now playing; visualizer
+- **Lyrics**: word-by-word karaoke lyrics from Unison (Better Lyrics
+  community) when available, YouTube Music timed lyrics, LRCLIB
+  fallback; translation + romanization, timing offset, tap to seek
+- **Comments and Related** panels in Now playing
+- **Library**: liked songs, history, downloads to `Music/Aeri`
+  (per-playlist folders, keep-playlist-downloaded), local playlists
+  (create, rename, reorder, export M3U), local audio files,
+  Spotify playlist import
+- **Listen together (jam)**: host or join rooms on the public
+  `jam.aerimusic.app` relay, interoperable with desktop Aeri;
+  guests can request songs, host controls guest permissions
+- **Scrobbling**: Last.fm (your own API key) and ListenBrainz (token)
+- **Themes**: bundled presets, light/dark/system, accent from cover,
+  the themes.aerimusic.app marketplace, font size, start page,
+  blurred album-art backdrop
+- **Command palette**, backup/restore, update check, HTTP proxy
+  setting, restricted mode, hide explicit, song-info language/country
 - **Deep links**: `music.youtube.com`, `youtube.com` and `youtu.be`
   links can open in Aeri
 
-No Google account is needed. Search, browse and radio use the same
-signed-out InnerTube (WEB_REMIX) calls as the desktop app
-(`src/ytm.rs`), and audio streams come from the visionOS player client
-the desktop app uses (`src/innertube.rs`), which returns plain stream
-URLs without a PO token. AAC is preferred on Android because
-`MediaPlayer` handles it everywhere.
+No Google account is needed for the basics. Search, browse and radio
+use the same InnerTube (WEB_REMIX) calls as the desktop app
+(`src/ytm.rs`), signed in when you log in, and audio streams come from
+the visionOS player client the desktop app uses (`src/innertube.rs`),
+which returns plain stream URLs without a PO token. AAC is preferred
+on Android because `MediaPlayer` handles it everywhere.
 
-Not (yet) ported from desktop: sign-in / Premium, your library from
-your account, equalizer, crossfade, themes marketplace, jam sessions,
-Last.fm / Discord, Chromecast / AirPlay, comments, podcasts UI.
+Not (yet) ported from desktop: Premium high-bitrate streams (playback
+still works signed in, at standard quality), Discord Rich Presence
+(no local IPC on Android), Chromecast/AirPlay, vocal removal,
+song recognition, theme editor, podcast episode progress sync.
 
 ## Build
 

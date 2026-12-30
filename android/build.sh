@@ -51,7 +51,7 @@ mkdir -p "$BUILD/classes" "$BUILD/dex" "$BUILD/gen"
   -I "$ANDROID_JAR" --manifest "$APP/AndroidManifest.xml" \
   --java "$BUILD/gen" \
   --min-sdk-version 26 --target-sdk-version 35 \
-  --version-code 1 --version-name 1.0 \
+  --version-code 2 --version-name 2.0 \
   "$BUILD/compiled.zip"
 
 find "$APP/java" "$BUILD/gen" -name '*.java' > "$BUILD/sources.txt"

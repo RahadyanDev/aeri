@@ -16,6 +16,8 @@ public class Track {
     public String thumbUrl = "";
     public String localUri;     // downloaded file, when present
     public boolean explicit = false;
+    public String setVideoId;   // playlist item id, for removing/moving in a playlist
+    public String channelId;    // artist channel, when known
 
     public boolean isSong() {
         return videoId != null && !videoId.isEmpty();
@@ -24,6 +26,7 @@ public class Track {
     public String displaySubtitle() {
         if (subtitle != null && !subtitle.isEmpty()) return subtitle;
         StringBuilder sb = new StringBuilder();
+        if (explicit) sb.append("🅴 ");
         if (artist != null && !artist.isEmpty()) sb.append(artist);
         if (album != null && !album.isEmpty()) {
             if (sb.length() > 0) sb.append(" • ");
@@ -56,6 +59,8 @@ public class Track {
             o.put("thumbUrl", thumbUrl);
             o.put("localUri", localUri == null ? "" : localUri);
             o.put("explicit", explicit);
+            o.put("setVideoId", setVideoId == null ? "" : setVideoId);
+            o.put("channelId", channelId == null ? "" : channelId);
         } catch (Exception ignored) {
         }
         return o;
@@ -75,6 +80,8 @@ public class Track {
         t.thumbUrl = o.optString("thumbUrl");
         t.localUri = emptyToNull(o.optString("localUri"));
         t.explicit = o.optBoolean("explicit");
+        t.setVideoId = emptyToNull(o.optString("setVideoId"));
+        t.channelId = emptyToNull(o.optString("channelId"));
         return t;
     }
 

@@ -128,6 +128,253 @@ public class Store {
         prefs.edit().putFloat("speed", value).apply();
     }
 
+    // ------------------------------------------------------------ generic settings
+
+    public boolean getBool(String key, boolean fallback) {
+        return prefs.getBoolean(key, fallback);
+    }
+
+    public void setBool(String key, boolean value) {
+        prefs.edit().putBoolean(key, value).apply();
+    }
+
+    public int getInt(String key, int fallback) {
+        return prefs.getInt(key, fallback);
+    }
+
+    public void setInt(String key, int value) {
+        prefs.edit().putInt(key, value).apply();
+    }
+
+    public String getString(String key, String fallback) {
+        return prefs.getString(key, fallback);
+    }
+
+    public void setString(String key, String value) {
+        prefs.edit().putString(key, value).apply();
+    }
+
+    public float getFloat(String key, float fallback) {
+        return prefs.getFloat(key, fallback);
+    }
+
+    public void setFloat(String key, float value) {
+        prefs.edit().putFloat(key, value).apply();
+    }
+
+    // ------------------------------------------------------------ search history
+
+    public List<String> searchHistory() {
+        List<String> out = new ArrayList<>();
+        try {
+            JSONArray arr = new JSONArray(prefs.getString("searchHistory", "[]"));
+            for (int i = 0; i < arr.length(); i++) out.add(arr.optString(i));
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    public void addSearchHistory(String query) {
+        List<String> list = searchHistory();
+        list.remove(query);
+        list.add(0, query);
+        while (list.size() > 20) list.remove(list.size() - 1);
+        JSONArray arr = new JSONArray();
+        for (String q : list) arr.put(q);
+        prefs.edit().putString("searchHistory", arr.toString()).apply();
+    }
+
+    public void clearSearchHistory() {
+        prefs.edit().remove("searchHistory").apply();
+    }
+
+    // ------------------------------------------------------------ local playlists
+
+    public static class LocalPlaylist {
+        public String id;
+        public String name = "";
+        public String coverUri;
+        public boolean keepDownloaded;
+        public List<Track> tracks = new ArrayList<>();
+
+        public JSONObject toJson() {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("id", id);
+                o.put("name", name);
+                o.put("coverUri", coverUri == null ? "" : coverUri);
+                o.put("keepDownloaded", keepDownloaded);
+                JSONArray arr = new JSONArray();
+                for (Track t : tracks) arr.put(t.toJson());
+                o.put("tracks", arr);
+            } catch (Exception ignored) {
+            }
+            return o;
+        }
+
+        public static LocalPlaylist fromJson(JSONObject o) {
+            LocalPlaylist p = new LocalPlaylist();
+            p.id = o.optString("id");
+            p.name = o.optString("name");
+            String cover = o.optString("coverUri", "");
+            p.coverUri = cover.isEmpty() ? null : cover;
+            p.keepDownloaded = o.optBoolean("keepDownloaded");
+            JSONArray arr = o.optJSONArray("tracks");
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject t = arr.optJSONObject(i);
+                    if (t != null) p.tracks.add(Track.fromJson(t));
+                }
+            }
+            return p;
+        }
+    }
+
+    public List<LocalPlaylist> localPlaylists() {
+        List<LocalPlaylist> out = new ArrayList<>();
+        try {
+            JSONArray arr = new JSONArray(prefs.getString("localPlaylists", "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null) out.add(LocalPlaylist.fromJson(o));
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    public void saveLocalPlaylists(List<LocalPlaylist> playlists) {
+        JSONArray arr = new JSONArray();
+        for (LocalPlaylist p : playlists) arr.put(p.toJson());
+        prefs.edit().putString("localPlaylists", arr.toString()).apply();
+    }
+
+    public LocalPlaylist createLocalPlaylist(String name) {
+        List<LocalPlaylist> list = localPlaylists();
+        LocalPlaylist p = new LocalPlaylist();
+        p.id = "local-" + System.currentTimeMillis();
+        p.name = name;
+        list.add(0, p);
+        saveLocalPlaylists(list);
+        return p;
+    }
+
+    public void updateLocalPlaylist(LocalPlaylist playlist) {
+        List<LocalPlaylist> list = localPlaylists();
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i).id.equals(playlist.id)) {
+                list.set(i, playlist);
+                saveLocalPlaylists(list);
+                return;
+            }
+        }
+        list.add(0, playlist);
+        saveLocalPlaylists(list);
+    }
+
+    public void deleteLocalPlaylist(String id) {
+        List<LocalPlaylist> list = localPlaylists();
+        for (int i = list.size() - 1; i >= 0; i--) {
+            if (list.get(i).id.equals(id)) list.remove(i);
+        }
+        saveLocalPlaylists(list);
+    }
+
+    // ------------------------------------------------------------ local files
+
+    public List<Track> localSongs() {
+        return readList("localSongs");
+    }
+
+    public void addLocalSong(Track track) {
+        List<Track> list = localSongs();
+        for (Track t : list) {
+            if (track.localUri != null && track.localUri.equals(t.localUri)) return;
+        }
+        list.add(0, track);
+        writeList("localSongs", list);
+    }
+
+    public void removeLocalSong(String localUri) {
+        List<Track> list = localSongs();
+        for (int i = list.size() - 1; i >= 0; i--) {
+            if (localUri != null && localUri.equals(list.get(i).localUri)) list.remove(i);
+        }
+        writeList("localSongs", list);
+    }
+
+    // ------------------------------------------------------------ session (encrypted)
+
+    /** Google session cookie, encrypted with an Android Keystore key. */
+    public void saveSession(String cookie, String accountName, String accountPhoto) {
+        try {
+            prefs.edit()
+                    .putString("sessionCookie", SessionCrypto.encrypt(cookie))
+                    .putString("accountName", accountName == null ? "" : accountName)
+                    .putString("accountPhoto", accountPhoto == null ? "" : accountPhoto)
+                    .apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    public String sessionCookie() {
+        String stored = prefs.getString("sessionCookie", "");
+        if (stored == null || stored.isEmpty()) return null;
+        try {
+            String cookie = SessionCrypto.decrypt(stored);
+            return cookie == null || cookie.isEmpty() ? null : cookie;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public String accountName() {
+        return prefs.getString("accountName", "");
+    }
+
+    public String accountPhoto() {
+        return prefs.getString("accountPhoto", "");
+    }
+
+    public void clearSession() {
+        prefs.edit().remove("sessionCookie").remove("accountName")
+                .remove("accountPhoto").apply();
+    }
+
+    // ------------------------------------------------------------ backup
+
+    public String exportBackup() {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("app", "aeri-android");
+            o.put("liked", new JSONArray(prefs.getString("liked", "[]")));
+            o.put("history", new JSONArray(prefs.getString("history", "[]")));
+            o.put("downloads", new JSONArray(prefs.getString("downloads", "[]")));
+            o.put("localPlaylists", new JSONArray(prefs.getString("localPlaylists", "[]")));
+            o.put("localSongs", new JSONArray(prefs.getString("localSongs", "[]")));
+            o.put("accent", accentColor());
+        } catch (Exception ignored) {
+        }
+        return o.toString();
+    }
+
+    public boolean importBackup(String json) {
+        try {
+            JSONObject o = new JSONObject(json);
+            SharedPreferences.Editor editor = prefs.edit();
+            String[] keys = {"liked", "history", "downloads", "localPlaylists", "localSongs"};
+            for (String key : keys) {
+                JSONArray arr = o.optJSONArray(key);
+                if (arr != null) editor.putString(key, arr.toString());
+            }
+            if (o.has("accent")) editor.putInt("accent", o.optInt("accent"));
+            editor.apply();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     // ------------------------------------------------------------ plumbing
 
     private List<Track> readList(String key) {

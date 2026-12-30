@@ -55,6 +55,7 @@ public class PlayerService extends Service {
     public interface Listener {
         void onPlayerStateChanged();
         void onPlayerError(String message);
+        default void onTrackStarted(Track track) { }
     }
 
     public class LocalBinder extends Binder {
@@ -88,6 +89,24 @@ public class PlayerService extends Service {
     private boolean retriedCurrent = false;
     private boolean resumeOnFocusGain = false;
     private Bitmap currentArt;
+    private MediaPlayer nextPlayer;
+    private int nextPreparedIndex = -1;
+    private boolean nextPrepared = false;
+    private boolean crossfading = false;
+    private float baseVolume = 1f;
+    private float nextBaseVolume = 1f;
+    private float fadeFactor = 1f;
+    private android.media.audiofx.Equalizer equalizer;
+    private android.media.audiofx.BassBoost bassBoost;
+    private android.media.audiofx.Virtualizer virtualizer;
+    private List<Ytm.Segment> sponsorSegments = new ArrayList<>();
+    private long abStartMs = 0;
+    private long abEndMs = 0;
+    private boolean smartShuffle = false;
+    private MediaPlayer videoPlayer;
+    private boolean videoMode = false;
+    private boolean videoPrepared = false;
+    private android.view.Surface videoSurface;
 
     private final BroadcastReceiver noisyReceiver = new BroadcastReceiver() {
         @Override
@@ -109,9 +128,9 @@ public class PlayerService extends Service {
                         resumeOnFocusGain = playing;
                         pause();
                     } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
-                        if (player != null && prepared) player.setVolume(0.25f, 0.25f);
+                        if (player != null && prepared) player.setVolume(baseVolume * 0.25f, baseVolume * 0.25f);
                     } else if (change == AudioManager.AUDIOFOCUS_GAIN) {
-                        if (player != null && prepared) player.setVolume(1f, 1f);
+                        applyVolume();
                         if (resumeOnFocusGain) {
                             resumeOnFocusGain = false;
                             play();
@@ -146,6 +165,7 @@ public class PlayerService extends Service {
 
         registerReceiver(noisyReceiver,
                 new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
+        main.post(tickRunnable);
     }
 
     @Override
@@ -177,7 +197,11 @@ public class PlayerService extends Service {
             unregisterReceiver(noisyReceiver);
         } catch (Exception ignored) {
         }
+        main.removeCallbacks(tickRunnable);
         releasePlayer();
+        releaseNextPlayer();
+        releaseVideoPlayer();
+        releaseEffects();
         if (session != null) {
             session.setActive(false);
             session.release();
@@ -288,6 +312,16 @@ public class PlayerService extends Service {
     private synchronized void startCurrent() {
         final Track track = current();
         if (track == null) return;
+        if (videoMode) {
+            releaseVideoPlayer();
+            videoMode = false;
+        }
+        releaseNextPlayer();
+        sponsorSegments = new ArrayList<>();
+        abStartMs = 0;
+        abEndMs = 0;
+        fadeFactor = 1f;
+        baseVolume = 1f;
         retriedCurrent = false;
         final int gen = ++generation;
         buffering = true;
@@ -306,6 +340,7 @@ public class PlayerService extends Service {
         }
         if (local != null) {
             prepare(Uri.parse(local), null, gen);
+            maybeAutoplayRadio(track);
             return;
         }
 
@@ -321,6 +356,7 @@ public class PlayerService extends Service {
                         public void run() {
                             synchronized (PlayerService.this) {
                                 if (gen == generation) {
+                                    baseVolume = normalizationVolume(stream.loudnessDb);
                                     prepare(Uri.parse(stream.url), headers, gen);
                                 }
                             }
@@ -363,21 +399,14 @@ public class PlayerService extends Service {
                     if (gen != generation) return;
                     prepared = true;
                     buffering = false;
+                    attachEffects(mp);
                     applySpeed();
-                    Track track = current();
-                    if (track != null) {
-                        if (track.durationMs <= 0 && mp.getDuration() > 0) {
-                            track.durationMs = mp.getDuration();
-                        }
-                        store.addHistory(track);
-                    }
+                    applyVolume();
                     if (playing) {
                         requestFocus();
                         mp.start();
                     }
-                    updateSession();
-                    updateNotification();
-                    notifyChanged();
+                    onTrackStarted();
                 }
             }
         });
@@ -385,7 +414,7 @@ public class PlayerService extends Service {
             @Override
             public void onCompletion(MediaPlayer mp) {
                 synchronized (PlayerService.this) {
-                    if (gen == generation) next(false);
+                    if (gen == generation) onTrackCompleted();
                 }
             }
         });
@@ -447,6 +476,15 @@ public class PlayerService extends Service {
 
     public synchronized void play() {
         if (current() == null) return;
+        if (videoMode && videoPlayer != null && videoPrepared) {
+            requestFocus();
+            videoPlayer.start();
+            playing = true;
+            updateSession();
+            updateNotification();
+            notifyChanged();
+            return;
+        }
         if (player == null || !prepared) {
             playing = true;
             startCurrent();
@@ -461,6 +499,9 @@ public class PlayerService extends Service {
     }
 
     public synchronized void pause() {
+        if (videoMode && videoPlayer != null && videoPrepared && videoPlayer.isPlaying()) {
+            videoPlayer.pause();
+        }
         if (player != null && prepared && player.isPlaying()) player.pause();
         playing = false;
         updateSession();
@@ -514,6 +555,12 @@ public class PlayerService extends Service {
     }
 
     public synchronized void seekTo(long positionMs) {
+        if (videoMode && videoPlayer != null && videoPrepared) {
+            videoPlayer.seekTo((int) Math.max(0, positionMs));
+            updateSession();
+            notifyChanged();
+            return;
+        }
         if (player != null && prepared) {
             player.seekTo((int) Math.max(0, positionMs));
             updateSession();
@@ -530,6 +577,12 @@ public class PlayerService extends Service {
     }
 
     public synchronized long positionMs() {
+        if (videoMode && videoPlayer != null && videoPrepared) {
+            try {
+                return videoPlayer.getCurrentPosition();
+            } catch (Exception ignored) {
+            }
+        }
         if (player != null && prepared) {
             try {
                 return player.getCurrentPosition();
@@ -540,6 +593,13 @@ public class PlayerService extends Service {
     }
 
     public synchronized long durationMs() {
+        if (videoMode && videoPlayer != null && videoPrepared) {
+            try {
+                int d = videoPlayer.getDuration();
+                if (d > 0) return d;
+            } catch (Exception ignored) {
+            }
+        }
         if (player != null && prepared) {
             try {
                 int d = player.getDuration();
@@ -590,12 +650,22 @@ public class PlayerService extends Service {
     }
 
     private void applySpeed() {
+        // Speed mode: 0 = keep pitch, 1 = vinyl (pitch follows speed).
+        float pitch = store.getInt("speedMode", 0) == 1 ? speed : 1.0f;
+        int transpose = store.getInt("transpose", 0);
+        if (transpose != 0) pitch *= (float) Math.pow(2.0, transpose / 12.0);
+        PlaybackParams params = new PlaybackParams();
+        params.setSpeed(speed);
+        params.setPitch(pitch);
         if (player != null && prepared) {
             try {
-                PlaybackParams params = new PlaybackParams();
-                params.setSpeed(speed);
-                params.setPitch(1.0f);
                 player.setPlaybackParams(params);
+            } catch (Exception ignored) {
+            }
+        }
+        if (videoMode && videoPlayer != null && videoPrepared) {
+            try {
+                videoPlayer.setPlaybackParams(params);
             } catch (Exception ignored) {
             }
         }
@@ -625,6 +695,651 @@ public class PlayerService extends Service {
             }
         }
     };
+
+    // ------------------------------------------------- queue editing
+
+    public synchronized void removeFromQueue(int queueIndex) {
+        if (queueIndex < 0 || queueIndex >= queue.size() || queueIndex == index) return;
+        queue.remove(queueIndex);
+        if (queueIndex < index) index--;
+        rebuildShuffleOrderKeepingCurrent();
+        releaseNextPlayer();
+        notifyChanged();
+    }
+
+    public synchronized void moveInQueue(int from, int to) {
+        if (from < 0 || from >= queue.size() || to < 0 || to >= queue.size()
+                || from == to) return;
+        Track track = queue.remove(from);
+        queue.add(to, track);
+        if (index == from) index = to;
+        else if (from < index && to >= index) index--;
+        else if (from > index && to <= index) index++;
+        rebuildShuffleOrderKeepingCurrent();
+        releaseNextPlayer();
+        notifyChanged();
+    }
+
+    public synchronized void clearQueue() {
+        Track current = current();
+        queue.clear();
+        if (current != null) {
+            queue.add(current);
+            index = 0;
+        } else {
+            index = -1;
+        }
+        rebuildShuffleOrder();
+        releaseNextPlayer();
+        notifyChanged();
+    }
+
+    // ------------------------------------------------- sound: EQ & co
+
+    public synchronized int audioSessionId() {
+        return player != null ? player.getAudioSessionId() : 0;
+    }
+
+    private void attachEffects(MediaPlayer mp) {
+        releaseEffects();
+        try {
+            equalizer = new android.media.audiofx.Equalizer(0, mp.getAudioSessionId());
+            bassBoost = new android.media.audiofx.BassBoost(0, mp.getAudioSessionId());
+            virtualizer = new android.media.audiofx.Virtualizer(0, mp.getAudioSessionId());
+            applyEffects();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void releaseEffects() {
+        try { if (equalizer != null) equalizer.release(); } catch (Exception ignored) { }
+        try { if (bassBoost != null) bassBoost.release(); } catch (Exception ignored) { }
+        try { if (virtualizer != null) virtualizer.release(); } catch (Exception ignored) { }
+        equalizer = null;
+        bassBoost = null;
+        virtualizer = null;
+    }
+
+    /** Apply stored EQ/bass/virtualizer settings to the live player. */
+    public synchronized void applyEffects() {
+        try {
+            if (equalizer != null) {
+                boolean on = store.getBool("eqEnabled", false);
+                equalizer.setEnabled(on);
+                if (on) {
+                    short bands = equalizer.getNumberOfBands();
+                    short[] range = equalizer.getBandLevelRange();
+                    for (short band = 0; band < bands; band++) {
+                        int level = store.getInt("eqBand" + band, 0);
+                        level = Math.max(range[0], Math.min(range[1], level));
+                        equalizer.setBandLevel(band, (short) level);
+                    }
+                }
+            }
+            if (bassBoost != null) {
+                int strength = store.getInt("bassBoost", 0);
+                bassBoost.setEnabled(strength > 0);
+                if (strength > 0) bassBoost.setStrength((short) strength);
+            }
+            if (virtualizer != null) {
+                int strength = store.getInt("virtualizer", 0);
+                virtualizer.setEnabled(strength > 0);
+                if (strength > 0) virtualizer.setStrength((short) strength);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    public synchronized short eqBandCount() {
+        try {
+            if (equalizer != null) return equalizer.getNumberOfBands();
+        } catch (Exception ignored) {
+        }
+        return 5;
+    }
+
+    public synchronized int[] eqBandFrequencies() {
+        int count = eqBandCount();
+        int[] frequencies = new int[count];
+        try {
+            if (equalizer != null) {
+                for (short i = 0; i < count; i++) {
+                    frequencies[i] = equalizer.getCenterFreq(i) / 1000;
+                }
+                return frequencies;
+            }
+        } catch (Exception ignored) {
+        }
+        int[] fallback = {60, 230, 910, 3600, 14000};
+        for (int i = 0; i < count; i++) frequencies[i] = fallback[Math.min(i, 4)];
+        return frequencies;
+    }
+
+    private float normalizationVolume(double loudnessDb) {
+        if (!store.getBool("normalize", true) || Double.isNaN(loudnessDb)) return 1f;
+        // loudnessDb is dB above target; pull loud songs down, never boost past 1.
+        double gain = Math.pow(10.0, -loudnessDb / 20.0);
+        return (float) Math.max(0.25, Math.min(1.0, gain));
+    }
+
+    private void applyVolume() {
+        if (player != null && prepared) {
+            float volume = baseVolume * fadeFactor;
+            try {
+                player.setVolume(volume, volume);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    // ------------------------------------------------- A-B repeat & smart shuffle
+
+    public synchronized void setAbRepeat(long startMs, long endMs) {
+        abStartMs = startMs;
+        abEndMs = endMs;
+        notifyChanged();
+    }
+
+    public synchronized long[] abRepeat() {
+        return new long[]{abStartMs, abEndMs};
+    }
+
+    public synchronized boolean isSmartShuffle() {
+        return smartShuffle;
+    }
+
+    /** Shuffle, with similar songs (radio) mixed into the queue. */
+    public synchronized void setSmartShuffle(boolean on) {
+        smartShuffle = on;
+        if (!on) {
+            notifyChanged();
+            return;
+        }
+        shuffle = true;
+        final Track track = current();
+        if (track != null && track.isSong()) {
+            executor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        final List<Track> radio = Ytm.radio(track.videoId);
+                        main.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                synchronized (PlayerService.this) {
+                                    int added = 0;
+                                    for (Track t : radio) {
+                                        if (added >= 15) break;
+                                        if (!queue.contains(t)) {
+                                            queue.add(t);
+                                            added++;
+                                        }
+                                    }
+                                    rebuildShuffleOrder();
+                                    shuffleOrder.remove(Integer.valueOf(index));
+                                    shuffleOrder.add(0, index);
+                                    notifyChanged();
+                                }
+                            }
+                        });
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+        }
+        notifyChanged();
+    }
+
+    // ------------------------------------------------- pitch / transpose
+
+    public synchronized void setTranspose(int semitones) {
+        store.setInt("transpose", semitones);
+        applySpeed();
+        notifyChanged();
+    }
+
+    public synchronized int transpose() {
+        return store.getInt("transpose", 0);
+    }
+
+    // ------------------------------------------------- video mode
+
+    public synchronized boolean isVideoMode() {
+        return videoMode;
+    }
+
+    public synchronized void setVideoSurface(android.view.Surface surface) {
+        videoSurface = surface;
+        if (videoPlayer != null && surface != null) {
+            try {
+                videoPlayer.setSurface(surface);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /** Switch the current song to its music video (or back to audio). */
+    public synchronized void setVideoMode(final boolean on) {
+        if (on == videoMode) return;
+        final Track track = current();
+        if (track == null || !track.isSong()) return;
+        if (!on) {
+            long position = positionMs();
+            boolean wasPlaying = playing;
+            releaseVideoPlayer();
+            videoMode = false;
+            if (player != null && prepared) {
+                player.seekTo((int) position);
+                if (wasPlaying) {
+                    requestFocus();
+                    player.start();
+                }
+            }
+            notifyChanged();
+            return;
+        }
+        buffering = true;
+        notifyChanged();
+        executor.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    final Ytm.Stream stream = Ytm.videoStream(track.videoId);
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            synchronized (PlayerService.this) {
+                                Track now = current();
+                                if (now == null || !track.videoId.equals(now.videoId)) {
+                                    buffering = false;
+                                    notifyChanged();
+                                    return;
+                                }
+                                startVideoPlayer(stream);
+                            }
+                        }
+                    });
+                } catch (final Exception e) {
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            synchronized (PlayerService.this) {
+                                buffering = false;
+                                if (listener != null) {
+                                    listener.onPlayerError("No video for this song: "
+                                            + e.getMessage());
+                                }
+                                notifyChanged();
+                            }
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    private void startVideoPlayer(Ytm.Stream stream) {
+        releaseVideoPlayer();
+        final long position = positionMs();
+        final boolean wasPlaying = playing;
+        videoPlayer = new MediaPlayer();
+        videoPlayer.setAudioAttributes(new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build());
+        if (videoSurface != null) videoPlayer.setSurface(videoSurface);
+        videoPlayer.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
+            @Override
+            public void onPrepared(MediaPlayer mp) {
+                synchronized (PlayerService.this) {
+                    videoPrepared = true;
+                    videoMode = true;
+                    buffering = false;
+                    if (player != null && prepared && player.isPlaying()) player.pause();
+                    mp.seekTo((int) position);
+                    if (wasPlaying) {
+                        requestFocus();
+                        mp.start();
+                    }
+                    applySpeed();
+                    updateSession();
+                    updateNotification();
+                    notifyChanged();
+                }
+            }
+        });
+        videoPlayer.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+            @Override
+            public void onCompletion(MediaPlayer mp) {
+                synchronized (PlayerService.this) {
+                    releaseVideoPlayer();
+                    videoMode = false;
+                    next(false);
+                }
+            }
+        });
+        videoPlayer.setOnErrorListener(new MediaPlayer.OnErrorListener() {
+            @Override
+            public boolean onError(MediaPlayer mp, int what, int extra) {
+                synchronized (PlayerService.this) {
+                    releaseVideoPlayer();
+                    videoMode = false;
+                    buffering = false;
+                    if (listener != null) listener.onPlayerError("Video playback failed");
+                    notifyChanged();
+                }
+                return true;
+            }
+        });
+        try {
+            Map<String, String> headers = new HashMap<>();
+            headers.put("User-Agent", Ytm.VISIONOS_UA);
+            videoPlayer.setDataSource(this, Uri.parse(stream.url), headers);
+            videoPlayer.prepareAsync();
+        } catch (Exception e) {
+            releaseVideoPlayer();
+            buffering = false;
+            if (listener != null) listener.onPlayerError("Could not open video");
+            notifyChanged();
+        }
+    }
+
+    private void releaseVideoPlayer() {
+        if (videoPlayer != null) {
+            try {
+                videoPlayer.stop();
+            } catch (Exception ignored) {
+            }
+            videoPlayer.release();
+            videoPlayer = null;
+        }
+        videoPrepared = false;
+    }
+
+    // ------------------------------------------------- gapless / crossfade
+
+    private void releaseNextPlayer() {
+        if (nextPlayer != null) {
+            try {
+                nextPlayer.stop();
+            } catch (Exception ignored) {
+            }
+            nextPlayer.release();
+            nextPlayer = null;
+        }
+        nextPreparedIndex = -1;
+        nextPrepared = false;
+        crossfading = false;
+    }
+
+    /** Preload the next song so transitions are gapless or crossfaded. */
+    private void prepareNext() {
+        if (videoMode || repeat == REPEAT_ONE) return;
+        final Integer nextIdx = nextIndex(false);
+        if (nextIdx == null || nextIdx == index) return;
+        if (nextPreparedIndex == nextIdx && nextPlayer != null) return;
+        releaseNextPlayer();
+        final Track track = queue.get(nextIdx);
+        nextPreparedIndex = nextIdx;
+        String local = track.localUri;
+        if (local == null) {
+            Track downloaded = store.downloadFor(track.videoId);
+            if (downloaded != null) local = downloaded.localUri;
+        }
+        if (local != null) {
+            createNextPlayer(Uri.parse(local), null, nextIdx, 1f);
+            return;
+        }
+        if (!track.isSong()) return;
+        executor.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    final Ytm.Stream stream = Ytm.stream(track.videoId);
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            synchronized (PlayerService.this) {
+                                if (nextPreparedIndex != nextIdx) return;
+                                Map<String, String> headers = new HashMap<>();
+                                headers.put("User-Agent", Ytm.VISIONOS_UA);
+                                createNextPlayer(Uri.parse(stream.url), headers, nextIdx,
+                                        normalizationVolume(stream.loudnessDb));
+                            }
+                        }
+                    });
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
+    private void createNextPlayer(Uri uri, Map<String, String> headers,
+                                  final int forIndex, final float volume) {
+        releaseNextPlayer();
+        nextPreparedIndex = forIndex;
+        nextBaseVolume = volume;
+        nextPlayer = new MediaPlayer();
+        nextPlayer.setAudioAttributes(new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build());
+        nextPlayer.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
+        nextPlayer.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
+            @Override
+            public void onPrepared(MediaPlayer mp) {
+                synchronized (PlayerService.this) {
+                    if (mp != nextPlayer) return;
+                    nextPrepared = true;
+                    // Gapless: hand the prepared player to the current one.
+                    if (store.getInt("crossfadeSec", 0) <= 0
+                            && store.getBool("gapless", true)
+                            && player != null && prepared && !videoMode) {
+                        try {
+                            player.setNextMediaPlayer(mp);
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+            }
+        });
+        nextPlayer.setOnErrorListener(new MediaPlayer.OnErrorListener() {
+            @Override
+            public boolean onError(MediaPlayer mp, int what, int extra) {
+                synchronized (PlayerService.this) {
+                    if (mp == nextPlayer) releaseNextPlayer();
+                }
+                return true;
+            }
+        });
+        try {
+            if (headers != null) nextPlayer.setDataSource(this, uri, headers);
+            else nextPlayer.setDataSource(this, uri);
+            nextPlayer.prepareAsync();
+        } catch (Exception ignored) {
+            releaseNextPlayer();
+        }
+    }
+
+    /** The preloaded next player takes over (gapless completion or crossfade end). */
+    private void adoptNextPlayer() {
+        MediaPlayer old = player;
+        player = nextPlayer;
+        nextPlayer = null;
+        index = nextPreparedIndex;
+        nextPreparedIndex = -1;
+        nextPrepared = false;
+        crossfading = false;
+        prepared = true;
+        buffering = false;
+        playing = true;
+        fadeFactor = 1f;
+        baseVolume = nextBaseVolume;
+        generation++;
+        final int gen = generation;
+        if (old != null) {
+            try {
+                old.stop();
+            } catch (Exception ignored) {
+            }
+            old.release();
+        }
+        attachEffects(player);
+        applySpeed();
+        applyVolume();
+        player.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+            @Override
+            public void onCompletion(MediaPlayer mp) {
+                synchronized (PlayerService.this) {
+                    if (gen == generation) onTrackCompleted();
+                }
+            }
+        });
+        player.setOnErrorListener(new MediaPlayer.OnErrorListener() {
+            @Override
+            public boolean onError(MediaPlayer mp, int what, int extra) {
+                synchronized (PlayerService.this) {
+                    if (gen != generation) return true;
+                    buffering = false;
+                    playing = false;
+                    notifyChanged();
+                }
+                return true;
+            }
+        });
+        onTrackStarted();
+    }
+
+    private void onTrackCompleted() {
+        if (nextPlayer != null && nextPrepared && nextPreparedIndex >= 0
+                && store.getInt("crossfadeSec", 0) <= 0) {
+            // Gapless handoff already started the next player.
+            adoptNextPlayer();
+            return;
+        }
+        next(false);
+    }
+
+    private void onTrackStarted() {
+        Track track = current();
+        if (track == null) return;
+        currentArt = null;
+        loadArt(track);
+        store.addHistory(track);
+        if (track.durationMs <= 0 && player != null) {
+            try {
+                int duration = player.getDuration();
+                if (duration > 0) track.durationMs = duration;
+            } catch (Exception ignored) {
+            }
+        }
+        fetchSponsorSegments(track);
+        executor.execute(new Runnable() {
+            @Override
+            public void run() {
+                Ytm.reportPlay(track.videoId);
+            }
+        });
+        if (listener != null) listener.onTrackStarted(track);
+        updateSession();
+        updateNotification();
+        notifyChanged();
+        prepareNext();
+        maybeAutoplayRadio(track);
+    }
+
+    private void fetchSponsorSegments(final Track track) {
+        sponsorSegments = new ArrayList<>();
+        if (!store.getBool("sponsorBlock", true) || !track.isSong()) return;
+        executor.execute(new Runnable() {
+            @Override
+            public void run() {
+                final List<Ytm.Segment> segments = Ytm.sponsorSegments(track.videoId);
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        synchronized (PlayerService.this) {
+                            Track now = current();
+                            if (now != null && track.videoId.equals(now.videoId)) {
+                                sponsorSegments = segments;
+                            }
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    /** 250 ms ticker: SponsorBlock skips, A-B loop, crossfade, skip-silence. */
+    private final Runnable tickRunnable = new Runnable() {
+        @Override
+        public void run() {
+            synchronized (PlayerService.this) {
+                if (playing && prepared && !videoMode && player != null) {
+                    long position = positionMs();
+                    long duration = durationMs();
+                    if (abEndMs > abStartMs && position >= abEndMs) {
+                        player.seekTo((int) abStartMs);
+                    }
+                    for (Ytm.Segment segment : sponsorSegments) {
+                        if (position >= segment.startMs && position < segment.endMs - 250) {
+                            player.seekTo((int) segment.endMs);
+                            break;
+                        }
+                    }
+                    int crossfadeSec = store.getInt("crossfadeSec", 0);
+                    if (crossfadeSec > 0 && nextPlayer != null && nextPrepared
+                            && !crossfading && duration > 0
+                            && duration - position <= crossfadeSec * 1000L
+                            && duration - position > 300) {
+                        startCrossfade(duration - position);
+                    }
+                    if (store.getBool("skipSilence", false) && duration > 0
+                            && duration - position <= 1500 && duration - position > 0
+                            && nextIndex(false) != null && crossfadeSec <= 0) {
+                        next(false);
+                    }
+                }
+            }
+            main.postDelayed(this, 250);
+        }
+    };
+
+    private void startCrossfade(final long remainingMs) {
+        crossfading = true;
+        try {
+            nextPlayer.setVolume(0f, 0f);
+            nextPlayer.start();
+        } catch (Exception e) {
+            crossfading = false;
+            return;
+        }
+        final long startedAt = System.currentTimeMillis();
+        final Runnable ramp = new Runnable() {
+            @Override
+            public void run() {
+                synchronized (PlayerService.this) {
+                    if (!crossfading || nextPlayer == null) return;
+                    float progress = Math.min(1f,
+                            (System.currentTimeMillis() - startedAt) / (float) remainingMs);
+                    fadeFactor = 1f - progress;
+                    applyVolume();
+                    float nextVolume = nextBaseVolume * progress;
+                    try {
+                        nextPlayer.setVolume(nextVolume, nextVolume);
+                    } catch (Exception ignored) {
+                    }
+                    if (progress >= 1f) {
+                        adoptNextPlayer();
+                    } else {
+                        main.postDelayed(this, 100);
+                    }
+                }
+            }
+        };
+        main.post(ramp);
+    }
+
 
     // --------------------------------------------------------------- radio
 
