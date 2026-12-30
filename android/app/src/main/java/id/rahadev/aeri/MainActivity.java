@@ -2233,6 +2233,13 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                     12, MUTED, false));
             bar.addView(titles, new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView paste = text("Paste cookie", 13, accent, true);
+            paste.setPadding(dp(14), dp(10), dp(14), dp(10));
+            paste.setBackground(pressable(SURFACE, 20));
+            paste.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { promptPasteCookie(); }
+            });
+            bar.addView(paste);
             column.addView(bar);
             loginProgress = new ProgressBar(this, null,
                     android.R.attr.progressBarStyleHorizontal);
@@ -2245,9 +2252,18 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             android.webkit.WebSettings settings = loginWebView.getSettings();
             settings.setJavaScriptEnabled(true);
             settings.setDomStorageEnabled(true);
+            // Google blocks sign-in from embedded WebViews ("browser or app
+            // may not be secure"). A Firefox UA is the workaround other
+            // YouTube Music clients use; desktop Chrome UA gets blocked.
             settings.setUserAgentString(
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                            + "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36");
+                    "Mozilla/5.0 (Android 14; Mobile; rv:128.0) "
+                            + "Gecko/128.0 Firefox/128.0");
+            settings.setUseWideViewPort(true);
+            settings.setLoadWithOverviewMode(true);
+            settings.setSupportZoom(true);
+            settings.setBuiltInZoomControls(true);
+            settings.setDisplayZoomControls(false);
+            settings.setDatabaseEnabled(true);
             android.webkit.CookieManager.getInstance().setAcceptCookie(true);
             android.webkit.CookieManager.getInstance()
                     .setAcceptThirdPartyCookies(loginWebView, true);
@@ -2305,46 +2321,52 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                 }).start();
     }
 
-    private void checkLoginCookies(String url) {
-        if (loginCompleting) return;
-        if (url == null || !url.contains("music.youtube.com")) return;
-        android.webkit.CookieManager cookies = android.webkit.CookieManager.getInstance();
-        String music = cookies.getCookie("https://music.youtube.com");
-        String youtube = cookies.getCookie("https://www.youtube.com");
-        String merged = mergeCookies(music, youtube);
-        if (merged == null || (!merged.contains("SAPISID=")
-                && !merged.contains("__Secure-1PAPISID="))) {
-            return;
-        }
-        loginCompleting = true;
-        closeLogin();
-        toast("Signing in…");
-        executor.execute(new Runnable() {
-            @Override
-            public void run() {
-                Ytm.setSession(merged);
-                try {
-                    Ytm.Account account = Ytm.account();
-                    store.saveSession(merged, account.name, account.photoUrl);
-                    main.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            toast("Signed in as " + account.name);
-                            loadHome();
-                            if ("library".equals(currentScreen)) loadLibrary();
+    private void promptPasteCookie() {
+        LinearLayout container = vertical();
+        container.setPadding(dp(20), dp(8), dp(20), dp(8));
+        container.addView(text("If Google blocks sign-in here, paste your "
+                + "YouTube Music cookie instead:\n\n"
+                + "1. On a computer, open music.youtube.com and sign in.\n"
+                + "2. Press F12 → Network tab → reload.\n"
+                + "3. Click any request → copy the whole \"cookie:\" "
+                + "request header value.\n"
+                + "4. Paste it below. It is stored encrypted on this phone only.",
+                13, MUTED, false));
+        final EditText field = new EditText(this);
+        field.setHint("VISITOR_INFO1_LIVE=…; SAPISID=…; …");
+        field.setHintTextColor(MUTED);
+        field.setTextColor(TEXT);
+        field.setMinLines(3);
+        field.setBackground(stroked(SURFACE, SURFACE2, 16));
+        field.setPadding(dp(16), dp(12), dp(16), dp(12));
+        LinearLayout.LayoutParams fieldParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fieldParams.setMargins(0, dp(14), 0, 0);
+        container.addView(field, fieldParams);
+        new AlertDialog.Builder(this)
+                .setTitle("Paste cookie")
+                .setView(container)
+                .setPositiveButton("Sign in", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        String cookie = field.getText().toString().trim();
+                        if (cookie.toLowerCase(Locale.US).startsWith("cookie:")) {
+                            cookie = cookie.substring(7).trim();
                         }
-                    });
-                } catch (final Exception e) {
-                    Ytm.setSession(store.sessionCookie());
-                    main.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            toast("Sign-in failed: " + e.getMessage());
+                        if (!cookie.contains("SAPISID=")
+                                && !cookie.contains("__Secure-1PAPISID=")) {
+                            toast("That does not look like a YouTube cookie (no SAPISID)");
+                            return;
                         }
-                    });
-                }
-            }
-        });
+                        finishSignIn(cookie);
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void finishSignIn(final String merged) {
+        finishSignIn(merged);
     }
 
     private String mergeCookies(String a, String b) {
