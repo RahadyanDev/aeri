@@ -259,23 +259,29 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(16), dp(14), dp(8), dp(10));
+        bar.setPadding(dp(18), dp(16), dp(10), dp(8));
 
         ImageView icon = new ImageView(this);
         icon.setImageResource(R.mipmap.ic_launcher);
         bar.addView(icon, new LinearLayout.LayoutParams(dp(34), dp(34)));
 
-        TextView title = text("Aeri", 22, TEXT, true);
-        title.setPadding(dp(10), 0, 0, 0);
-        bar.addView(title, new LinearLayout.LayoutParams(0,
+        LinearLayout titles = vertical();
+        titles.setPadding(dp(12), 0, 0, 0);
+        TextView title = text("Aeri", 23, TEXT, true);
+        title.setLetterSpacing(0.01f);
+        titles.addView(title);
+        titles.addView(text("YouTube Music", 11, MUTED, false));
+        bar.addView(titles, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView jam = iconButton("👥", 18, MUTED);
+        TextView jam = iconButton("👥", 17, MUTED);
+        jam.setBackground(pressable(SURFACE, 22));
         jam.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { showJam(); }
         });
         bar.addView(jam);
-        TextView commands = iconButton("⌘", 20, MUTED);
+        TextView commands = iconButton("⌘", 19, MUTED);
+        commands.setBackground(pressable(SURFACE, 22));
         commands.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { showCommandPalette(); }
         });
@@ -300,8 +306,9 @@ public class MainActivity extends Activity implements PlayerService.Listener {
     private View buildBottomNav() {
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
-        nav.setBackgroundColor(SURFACE);
-        nav.setPadding(0, dp(6), 0, dp(10));
+        nav.setBackground(stroked(SURFACE, lightMode ? 0xFFE3DEE8 : 0xFF26222A, 0));
+        nav.setPadding(dp(18), dp(8), dp(18), dp(12));
+        nav.setElevation(dp(10));
         String[][] items = {{"⌂", "Home", "home"}, {"⌕", "Search", "search"},
                 {"♥", "Library", "library"}};
         for (final String[] item : items) {
@@ -314,12 +321,16 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             label.setGravity(Gravity.CENTER);
             cell.addView(glyph);
             cell.addView(label);
+            cell.setPadding(dp(6), dp(6), dp(6), dp(6));
+            LinearLayout.LayoutParams cellParams = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            cellParams.setMargins(dp(6), 0, dp(6), 0);
+            cell.setLayoutParams(cellParams);
             cell.setTag(new TextView[]{glyph, label});
             cell.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { showScreen(item[2]); }
             });
-            nav.addView(cell, new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            nav.addView(cell);
             navCells.add(cell);
         }
         return nav;
@@ -336,9 +347,14 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         pageScroll.setVisibility("page".equals(screen) ? View.VISIBLE : View.GONE);
         for (int i = 0; i < navCells.size(); i++) {
             TextView[] views = (TextView[]) navCells.get(i).getTag();
-            int color = NAV_KEYS[i].equals(screen) ? accent : MUTED;
+            boolean selected = NAV_KEYS[i].equals(screen);
+            int color = selected ? accent : MUTED;
             views[0].setTextColor(color);
             views[1].setTextColor(color);
+            views[1].setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            int pill = (accent & 0x00FFFFFF) | 0x26000000;
+            navCells.get(i).setBackground(selected ? pressable(pill, 22)
+                    : pressable(Color.TRANSPARENT, 22));
         }
         if ("library".equals(screen)) loadLibrary();
     }
@@ -393,8 +409,9 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         }
         for (Ytm.Shelf shelf : shelves) {
             if (!shelf.title.isEmpty()) {
-                TextView title = text(shelf.title, 19, TEXT, true);
-                title.setPadding(0, dp(18), 0, dp(10));
+                TextView title = text(shelf.title, 20, TEXT, true);
+                title.setLetterSpacing(0.01f);
+                title.setPadding(0, dp(24), 0, dp(12));
                 container.addView(title);
             }
             HorizontalScrollView scroller = new HorizontalScrollView(this);
@@ -411,25 +428,28 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
     private View cardView(final Track item, final List<Track> context) {
         LinearLayout card = vertical();
-        card.setPadding(0, 0, dp(14), dp(4));
+        card.setPadding(dp(4), dp(4), dp(16), dp(6));
+        card.setBackground(pressable(Color.TRANSPARENT, 18));
         ImageView cover = new ImageView(this);
         cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        cover.setBackground(rounded(SURFACE2, 12));
-        ImageLoader.get().loadInto(cover, Ytm.upgradeThumb(item.thumbUrl, 320));
-        card.addView(cover, new LinearLayout.LayoutParams(dp(148), dp(148)));
+        cover.setBackground(rounded(SURFACE2, 16));
+        roundImage(cover, 16);
+        cover.setElevation(dp(3));
+        ImageLoader.get().loadInto(cover, Ytm.upgradeThumb(item.thumbUrl, 360));
+        card.addView(cover, new LinearLayout.LayoutParams(dp(156), dp(156)));
 
         TextView title = text(item.title, 14, TEXT, true);
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setPadding(0, dp(8), 0, 0);
-        card.addView(title, new LinearLayout.LayoutParams(dp(148),
+        card.addView(title, new LinearLayout.LayoutParams(dp(156),
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
         String sub = item.isSong() ? item.artist : item.subtitle;
         TextView subtitle = text(sub == null ? "" : sub, 12, MUTED, false);
         subtitle.setMaxLines(1);
         subtitle.setEllipsize(TextUtils.TruncateAt.END);
-        card.addView(subtitle, new LinearLayout.LayoutParams(dp(148),
+        card.addView(subtitle, new LinearLayout.LayoutParams(dp(156),
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
         card.setOnClickListener(new View.OnClickListener() {
@@ -459,8 +479,9 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         searchBox.setTextColor(TEXT);
         searchBox.setSingleLine(true);
         searchBox.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        searchBox.setBackground(rounded(SURFACE, 24));
-        searchBox.setPadding(dp(18), dp(12), dp(18), dp(12));
+        searchBox.setBackground(stroked(SURFACE, lightMode ? 0xFFE3DEE8 : 0xFF2C2733, 28));
+        searchBox.setPadding(dp(20), dp(14), dp(20), dp(14));
+        searchBox.setTextSize(16);
         searchBox.setOnEditorActionListener(new TextView.OnEditorActionListener() {
             @Override
             public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
@@ -491,7 +512,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                 {"Episodes", Ytm.FILTER_EPISODES}};
         for (final String[] filter : filters) {
             final TextView chip = text(filter[0], 14, TEXT, false);
-            chip.setPadding(dp(16), dp(8), dp(16), dp(8));
+            chip.setPadding(dp(18), dp(9), dp(18), dp(9));
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             params.setMargins(0, 0, dp(8), 0);
@@ -535,8 +556,9 @@ public class MainActivity extends Activity implements PlayerService.Listener {
     private void paintChips() {
         for (TextView chip : chipViews) {
             boolean selected = searchFilter.equals(chip.getTag());
-            chip.setBackground(rounded(selected ? accent : SURFACE, 20));
+            chip.setBackground(pressable(selected ? accent : SURFACE, 22));
             chip.setTextColor(selected ? Color.WHITE : TEXT);
+            chip.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         }
     }
 
@@ -700,14 +722,17 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         if (!page.thumbUrl.isEmpty()) {
             ImageView cover = new ImageView(this);
             cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            cover.setBackground(rounded(SURFACE2, 16));
+            cover.setBackground(rounded(SURFACE2, 20));
+            roundImage(cover, 20);
+            cover.setElevation(dp(10));
             ImageLoader.get().loadInto(cover, Ytm.upgradeThumb(page.thumbUrl, 544));
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(200), dp(200));
             params.gravity = Gravity.CENTER_HORIZONTAL;
             params.setMargins(0, dp(8), 0, dp(16));
             pageContainer.addView(cover, params);
         }
-        TextView title = text(page.title, 24, TEXT, true);
+        TextView title = text(page.title, 26, TEXT, true);
+        title.setLetterSpacing(0.01f);
         title.setGravity(Gravity.CENTER);
         pageContainer.addView(title);
         if (!page.subtitle.isEmpty()) {
@@ -792,16 +817,18 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(7), 0, dp(7));
+        row.setPadding(dp(8), dp(8), dp(2), dp(8));
+        row.setBackground(pressable(Color.TRANSPARENT, 16));
 
         ImageView cover = new ImageView(this);
         cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        cover.setBackground(rounded(SURFACE2, 8));
-        ImageLoader.get().loadInto(cover, Ytm.upgradeThumb(track.thumbUrl, 160));
-        row.addView(cover, new LinearLayout.LayoutParams(dp(52), dp(52)));
+        cover.setBackground(rounded(SURFACE2, 10));
+        roundImage(cover, 10);
+        ImageLoader.get().loadInto(cover, Ytm.upgradeThumb(track.thumbUrl, 180));
+        row.addView(cover, new LinearLayout.LayoutParams(dp(54), dp(54)));
 
         LinearLayout texts = vertical();
-        texts.setPadding(dp(12), 0, dp(8), 0);
+        texts.setPadding(dp(14), 0, dp(8), 0);
         boolean isCurrent = player != null && track.equals(player.current());
         TextView title = text((isCurrent ? "♪ " : "") + track.title, 15,
                 isCurrent ? accent : TEXT, false);
@@ -1039,7 +1066,13 @@ public class MainActivity extends Activity implements PlayerService.Listener {
     private View buildMiniPlayer() {
         miniPlayer = new LinearLayout(this);
         miniPlayer.setOrientation(LinearLayout.VERTICAL);
-        miniPlayer.setBackgroundColor(SURFACE);
+        miniPlayer.setBackground(pressable(SURFACE, 20));
+        miniPlayer.setElevation(dp(12));
+        miniPlayer.setClipToOutline(true);
+        LinearLayout.LayoutParams miniParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        miniParams.setMargins(dp(12), dp(6), dp(12), dp(8));
+        miniPlayer.setLayoutParams(miniParams);
         miniPlayer.setVisibility(View.GONE);
 
         miniProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
@@ -1052,12 +1085,13 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(12), dp(8), dp(4), dp(8));
+        row.setPadding(dp(10), dp(10), dp(6), dp(10));
 
         miniCover = new ImageView(this);
         miniCover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        miniCover.setBackground(rounded(SURFACE2, 8));
-        row.addView(miniCover, new LinearLayout.LayoutParams(dp(46), dp(46)));
+        miniCover.setBackground(rounded(SURFACE2, 12));
+        roundImage(miniCover, 12);
+        row.addView(miniCover, new LinearLayout.LayoutParams(dp(50), dp(50)));
 
         LinearLayout texts = vertical();
         texts.setPadding(dp(12), 0, dp(8), 0);
@@ -1072,7 +1106,10 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         row.addView(texts, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        miniPlay = iconButton("▶", 24, TEXT);
+        miniPlay = iconButton("▶", 20, Color.WHITE);
+        miniPlay.setBackground(pressable(accent, 24));
+        miniPlay.setMinWidth(dp(48));
+        miniPlay.setMinHeight(dp(48));
         miniPlay.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { if (player != null) player.toggle(); }
         });
@@ -1098,10 +1135,13 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
         npBackdrop = new ImageView(this);
         npBackdrop.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        npBackdrop.setAlpha(0.35f);
+        npBackdrop.setAlpha(0.5f);
         frame.addView(npBackdrop, matchParent());
         View shade = new View(this);
-        shade.setBackgroundColor(0x660F0F12);
+        GradientDrawable gradient = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x330F0F12, 0xB30F0F12, BG});
+        shade.setBackground(gradient);
         frame.addView(shade, matchParent());
 
         LinearLayout column = vertical();
@@ -1137,7 +1177,9 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
         npCover = new ImageView(this);
         npCover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        npCover.setBackground(rounded(SURFACE2, 16));
+        npCover.setBackground(rounded(SURFACE2, 22));
+        roundImage(npCover, 22);
+        npCover.setElevation(dp(16));
         FrameLayout.LayoutParams coverParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         coverParams.setMargins(dp(6), dp(18), dp(6), dp(18));
@@ -1203,7 +1245,8 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout titleTexts = vertical();
-        npTitle = text("", 21, TEXT, true);
+        npTitle = text("", 23, TEXT, true);
+        npTitle.setLetterSpacing(0.01f);
         npTitle.setMaxLines(2);
         npTitle.setEllipsize(TextUtils.TruncateAt.END);
         titleTexts.addView(npTitle);
@@ -1296,7 +1339,8 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
         npPlay = text("▶", 30, Color.WHITE, true);
         npPlay.setGravity(Gravity.CENTER);
-        npPlay.setBackground(rounded(accent, 40));
+        npPlay.setBackground(pressable(accent, 40));
+        npPlay.setElevation(dp(10));
         npPlay.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { if (player != null) player.toggle(); }
         });
@@ -1332,7 +1376,12 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         for (final String[] action : actionItems) {
             TextView button = text(action[0], 13, TEXT, false);
             button.setGravity(Gravity.CENTER);
-            button.setPadding(dp(12), dp(10), dp(12), dp(10));
+            button.setPadding(dp(16), dp(9), dp(16), dp(9));
+            button.setBackground(pressable(SURFACE, 20));
+            LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            chipParams.setMargins(dp(4), dp(8), dp(4), dp(4));
+            button.setLayoutParams(chipParams);
             button.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { nowPlayingAction(action[1]); }
             });
@@ -1361,6 +1410,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
     private void openNowPlaying() {
         if (player == null || player.current() == null) return;
         nowPlaying.setVisibility(View.VISIBLE);
+        slideUp(nowPlaying);
         refreshPlayerUi();
     }
 
@@ -2038,6 +2088,13 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                     countryOverride.isEmpty() ? Locale.getDefault().getCountry()
                             : countryOverride);
         }
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(BG);
+        if (lightMode) {
+            getWindow().getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                            | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        }
         if (store.getBool("keepScreenOn", false)) {
             getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
@@ -2140,8 +2197,9 @@ public class MainActivity extends Activity implements PlayerService.Listener {
     }
 
     private TextView sectionHeader(String title) {
-        TextView header = text(title, 16, TEXT, true);
-        header.setPadding(0, dp(20), 0, dp(6));
+        TextView header = text(title.toUpperCase(Locale.US), 12, accent, true);
+        header.setLetterSpacing(0.12f);
+        header.setPadding(0, dp(24), 0, dp(8));
         return header;
     }
 
@@ -2149,6 +2207,9 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
     private FrameLayout loginOverlay;
     private android.webkit.WebView loginWebView;
+    private ProgressBar loginProgress;
+    private boolean loginCompleting = false;
+    private AlertDialog activeDialog;
 
     private void showLogin() {
         if (loginOverlay == null) {
@@ -2158,16 +2219,28 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             LinearLayout bar = new LinearLayout(this);
             bar.setOrientation(LinearLayout.HORIZONTAL);
             bar.setGravity(Gravity.CENTER_VERTICAL);
-            bar.setPadding(dp(8), dp(10), dp(8), dp(6));
-            TextView close = iconButton("✕", 20, TEXT);
+            bar.setPadding(dp(12), dp(12), dp(16), dp(8));
+            TextView close = iconButton("✕", 18, TEXT);
+            close.setBackground(pressable(SURFACE, 22));
             close.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { closeLogin(); }
             });
             bar.addView(close);
-            TextView title = text("Sign in to YouTube Music", 17, TEXT, true);
-            bar.addView(title, new LinearLayout.LayoutParams(0,
+            LinearLayout titles = vertical();
+            titles.setPadding(dp(14), 0, 0, 0);
+            titles.addView(text("Sign in", 19, TEXT, true));
+            titles.addView(text("Your YouTube Music library, playlists and likes",
+                    12, MUTED, false));
+            bar.addView(titles, new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             column.addView(bar);
+            loginProgress = new ProgressBar(this, null,
+                    android.R.attr.progressBarStyleHorizontal);
+            loginProgress.setIndeterminate(true);
+            loginProgress.getIndeterminateDrawable().setColorFilter(accent,
+                    android.graphics.PorterDuff.Mode.SRC_IN);
+            column.addView(loginProgress, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
             loginWebView = new android.webkit.WebView(this);
             android.webkit.WebSettings settings = loginWebView.getSettings();
             settings.setJavaScriptEnabled(true);
@@ -2180,26 +2253,60 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                     .setAcceptThirdPartyCookies(loginWebView, true);
             loginWebView.setWebViewClient(new android.webkit.WebViewClient() {
                 @Override
+                public void onPageStarted(android.webkit.WebView view, String url,
+                                          android.graphics.Bitmap favicon) {
+                    if (loginProgress != null) loginProgress.setVisibility(View.VISIBLE);
+                }
+
+                @Override
                 public void onPageFinished(android.webkit.WebView view, String url) {
+                    if (loginProgress != null) loginProgress.setVisibility(View.GONE);
                     checkLoginCookies(url);
                 }
             });
-            column.addView(loginWebView, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            LinearLayout.LayoutParams webParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            webParams.setMargins(dp(12), dp(6), dp(12), dp(16));
+            column.addView(loginWebView, webParams);
             loginOverlay.addView(column, matchParent());
-            FrameLayout root = (FrameLayout) findViewById(android.R.id.content);
-            root.addView(loginOverlay, matchParent());
+            loginOverlay.setClickable(true);
+            loginOverlay.setFocusable(true);
+            loginOverlay.setElevation(dp(24));
         }
+        // Always (re)attach on top: dialogs (Settings, command palette) used
+        // to cover the overlay, leaving it in the background until Done.
+        if (activeDialog != null && activeDialog.isShowing()) activeDialog.dismiss();
+        FrameLayout root = (FrameLayout) findViewById(android.R.id.content);
+        if (loginOverlay.getParent() != null) {
+            ((ViewGroup) loginOverlay.getParent()).removeView(loginOverlay);
+        }
+        root.addView(loginOverlay, matchParent());
+        loginCompleting = false;
         loginOverlay.setVisibility(View.VISIBLE);
+        loginOverlay.bringToFront();
+        loginOverlay.requestFocus();
+        slideUp(loginOverlay);
         loginWebView.loadUrl("https://accounts.google.com/ServiceLogin"
                 + "?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F");
     }
 
     private void closeLogin() {
-        if (loginOverlay != null) loginOverlay.setVisibility(View.GONE);
+        if (loginOverlay == null || loginOverlay.getVisibility() != View.VISIBLE) return;
+        if (loginWebView != null) loginWebView.stopLoading();
+        final FrameLayout overlay = loginOverlay;
+        overlay.animate().alpha(0f).translationY(dp(32)).setDuration(180)
+                .withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        overlay.setVisibility(View.GONE);
+                        overlay.setAlpha(1f);
+                        overlay.setTranslationY(0f);
+                    }
+                }).start();
     }
 
     private void checkLoginCookies(String url) {
+        if (loginCompleting) return;
         if (url == null || !url.contains("music.youtube.com")) return;
         android.webkit.CookieManager cookies = android.webkit.CookieManager.getInstance();
         String music = cookies.getCookie("https://music.youtube.com");
@@ -2209,6 +2316,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                 && !merged.contains("__Secure-1PAPISID="))) {
             return;
         }
+        loginCompleting = true;
         closeLogin();
         toast("Signing in…");
         executor.execute(new Runnable() {
@@ -2289,7 +2397,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         container.addView(filter);
         container.addView(list, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(420)));
-        AlertDialog dialog = new AlertDialog.Builder(this)
+        AlertDialog dialog = activeDialog = new AlertDialog.Builder(this)
                 .setTitle("Commands")
                 .setView(container)
                 .create();
@@ -4474,7 +4582,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
         ScrollView scroll = new ScrollView(this);
         scroll.addView(container);
-        new AlertDialog.Builder(this)
+        activeDialog = new AlertDialog.Builder(this)
                 .setTitle("Settings")
                 .setView(scroll)
                 .setPositiveButton("Done", new DialogInterface.OnClickListener() {
@@ -4514,22 +4622,33 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         view.setTextSize(sizeSp * store.getFloat("fontScale", 1f));
         view.setTextColor(color);
         if (bold) view.setTypeface(Typeface.DEFAULT_BOLD);
+        view.setLineSpacing(0f, 1.08f);
         return view;
     }
 
     private TextView iconButton(String glyph, int sizeSp, int color) {
         TextView view = text(glyph, sizeSp, color, false);
         view.setGravity(Gravity.CENTER);
-        view.setPadding(dp(10), dp(8), dp(10), dp(8));
+        view.setMinWidth(dp(44));
+        view.setMinHeight(dp(44));
+        view.setPadding(dp(8), dp(6), dp(8), dp(6));
+        view.setBackground(pressable(Color.TRANSPARENT, 22));
+        view.setClickable(true);
+        view.setFocusable(true);
         return view;
     }
 
     private Button plainButton(String label) {
         Button button = new Button(this);
         button.setText(label);
+        button.setAllCaps(false);
+        button.setTextSize(14 * store.getFloat("fontScale", 1f));
+        button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         button.setTextColor(TEXT);
-        button.setBackground(rounded(SURFACE2, 24));
-        button.setPadding(dp(22), dp(10), dp(22), dp(10));
+        button.setBackground(pressable(SURFACE2, 24));
+        button.setStateListAnimator(null);
+        button.setMinHeight(dp(44));
+        button.setPadding(dp(20), dp(10), dp(20), dp(10));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.setMargins(dp(6), dp(6), dp(6), dp(6));
@@ -4539,8 +4658,10 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
     private Button accentButton(String label) {
         Button button = plainButton(label);
-        button.setBackground(rounded(accent, 24));
+        button.setBackground(pressable(accent, 24));
         button.setTextColor(Color.WHITE);
+        button.setTypeface(Typeface.DEFAULT_BOLD);
+        button.setElevation(dp(4));
         return button;
     }
 
@@ -4549,6 +4670,44 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         drawable.setColor(color);
         drawable.setCornerRadius(dp(radiusDp));
         return drawable;
+    }
+
+    private GradientDrawable stroked(int fill, int stroke, int radiusDp) {
+        GradientDrawable drawable = rounded(fill, radiusDp);
+        drawable.setStroke(dp(1), stroke);
+        return drawable;
+    }
+
+    /** Rounded background with a Material ripple on top. */
+    private android.graphics.drawable.Drawable pressable(int fill, int radiusDp) {
+        int rippleColor = lightMode ? 0x22000000 : 0x33FFFFFF;
+        return new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(rippleColor),
+                rounded(fill, radiusDp), rounded(Color.WHITE, radiusDp));
+    }
+
+    /** Clip an ImageView's bitmap to rounded corners. */
+    private void roundImage(ImageView image, final int radiusDp) {
+        image.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(radiusDp));
+            }
+        });
+        image.setClipToOutline(true);
+    }
+
+    private void fadeIn(View view) {
+        view.setAlpha(0f);
+        view.animate().alpha(1f).setDuration(220).start();
+    }
+
+    private void slideUp(View view) {
+        view.setAlpha(0f);
+        view.setTranslationY(dp(48));
+        view.animate().alpha(1f).translationY(0f).setDuration(280)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                .start();
     }
 
     private String formatTime(long ms) {
