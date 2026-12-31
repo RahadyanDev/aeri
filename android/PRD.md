@@ -8,7 +8,7 @@
 | Version at time of writing | 2.2 (versionCode 4), release `android-v2.2` |
 | Minimum Android | 8.0 (API 26), target API 35 |
 | License | GPL-3.0 (following upstream) |
-| Status | v2.2 released; OAuth sign-in and several features await verification on the user's phone |
+| Status | Archived 2026-12-31 — contribution finished, fork no longer maintained; canonical project returns to the original developer at `grapedjuice/aeri`; final release v2.2 |
 
 ## 1. Summary
 

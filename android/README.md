@@ -1,5 +1,17 @@
 # Aeri for Android
 
+> [!IMPORTANT]
+> **Archived — contribution finished.** This unofficial Android remake is
+> no longer maintained as of 31 December 2026, and the whole fork is being
+> archived. Aeri returns entirely to its original developer,
+> [grapedjuice](https://github.com/grapedjuice): please use
+> [grapedjuice/aeri](https://github.com/grapedjuice/aeri) for the canonical
+> project, latest releases, support, and future contributions. The final
+> release here is
+> [Aeri for Android v2.2](https://github.com/RahadyanDev/aeri/releases/tag/android-v2.2);
+> this code remains available for reference under GPL-3.0 for upstream to
+> reuse or adapt.
+
 A native Android remake of [Aeri](../README.md), the desktop YouTube Music
 client, made in this fork (RahadyanDev/aeri). It is not a WebView wrapper:
 the UI is drawn natively and audio plays through a foreground service, so

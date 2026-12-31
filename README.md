@@ -1,3 +1,22 @@
+> [!IMPORTANT]
+> **This fork is archived and no longer maintained.**
+>
+> Our contribution here — the unofficial native Android remake under
+> [`android/`](android/README.md) — is finished as of 31 December 2026.
+> Aeri now returns entirely to its original developer,
+> [**grapedjuice**](https://github.com/grapedjuice): the canonical project,
+> latest releases, support, issues, discussions, and future contributions
+> all live at [**grapedjuice/aeri**](https://github.com/grapedjuice/aeri).
+>
+> This repository stays public for reference only, including the final
+> [Aeri for Android v2.2 release](https://github.com/RahadyanDev/aeri/releases/tag/android-v2.2).
+> No further features, fixes, or releases are planned in this fork. The
+> Android code remains available under the GPL-3.0 license, so the upstream
+> project is welcome to reuse or adapt any of it. Thank you to the original
+> developer for Aeri.
+>
+> The original upstream README follows below.
+
 <div align="center">
   <img src="assets/icon/icon.png" alt="Aeri app icon" width="96">
   <h1>Aeri</h1>
